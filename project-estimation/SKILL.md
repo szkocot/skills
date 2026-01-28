@@ -1,6 +1,6 @@
 ---
 name: project-estimation
-description: "Create detailed software project effort estimates with task breakdowns by engineer role. When users ask for project estimates, effort breakdown, man-hours, resource planning, or project costing. Analyzes project descriptions and requirements documents to produce structured estimates."
+description: "Create detailed software project effort estimates with task breakdowns by engineer role. When users ask for project estimates, effort breakdown, man-hours, resource planning, or project costing. Analyzes project descriptions and requirements documents to produce structured estimates. Can push backlog to Jira."
 license: MIT
 ---
 
@@ -8,7 +8,7 @@ license: MIT
 
 ## Overview
 
-This skill helps create accurate software development estimates by systematically breaking down projects into estimable tasks and assigning effort by role. Output can be delivered as Excel spreadsheets using the `xlsx` skill.
+This skill helps create accurate software development estimates by systematically breaking down projects into estimable tasks and assigning effort by role. Output can be delivered as Excel spreadsheets using the `xlsx` skill, and tasks can be pushed directly to Jira to create a project backlog.
 
 ## Estimation Workflow
 
@@ -226,3 +226,239 @@ Use the `xlsx` skill to create estimates in Excel format with:
 | 5 | 2-3 |
 | 8 | 3-5 |
 | 13 | 5-8 |
+
+## Jira Integration
+
+Push estimated tasks directly to Jira to create a project backlog.
+
+### Prerequisites
+
+Before pushing to Jira, gather from the user:
+1. **Jira instance URL** (e.g., `https://company.atlassian.net`)
+2. **Project key** (e.g., `PROJ`)
+3. **API token** - user can generate at https://id.atlassian.com/manage-profile/security/api-tokens
+4. **Email** associated with the Jira account
+
+### Task to Jira Mapping
+
+| Estimation Level | Jira Issue Type |
+|------------------|-----------------|
+| Epic | Epic |
+| Feature | Story |
+| Task | Task or Sub-task |
+| Subtask | Sub-task |
+
+### Field Mapping
+
+| Estimate Field | Jira Field |
+|----------------|------------|
+| Epic name | Epic Name (custom field) |
+| Feature/Task name | Summary |
+| Description | Description |
+| Total effort (days) | Original Estimate (convert to hours: days × 8) |
+| Role assignments | Labels or custom field |
+| Story points | Story Points (if using points) |
+
+### Push to Jira Workflow
+
+**Step 1: Confirm with user**
+```
+Before pushing to Jira, confirm:
+- Jira URL: [user provides]
+- Project key: [user provides]
+- Create Epics? (yes/no)
+- Estimate format: (days/hours/story points)
+```
+
+**Step 2: Create issues via API**
+
+Use bash with curl to create issues. First, set up authentication:
+
+```bash
+# Store credentials (ask user for these values)
+JIRA_URL="https://company.atlassian.net"
+JIRA_EMAIL="user@company.com"
+JIRA_TOKEN="your-api-token"
+PROJECT_KEY="PROJ"
+```
+
+**Create an Epic:**
+```bash
+curl -X POST "$JIRA_URL/rest/api/3/issue" \
+  -H "Content-Type: application/json" \
+  -u "$JIRA_EMAIL:$JIRA_TOKEN" \
+  -d '{
+    "fields": {
+      "project": {"key": "'"$PROJECT_KEY"'"},
+      "summary": "User Management",
+      "issuetype": {"name": "Epic"},
+      "description": {
+        "type": "doc",
+        "version": 1,
+        "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Epic for user management features"}]}]
+      }
+    }
+  }'
+```
+
+**Create a Story linked to Epic:**
+```bash
+curl -X POST "$JIRA_URL/rest/api/3/issue" \
+  -H "Content-Type: application/json" \
+  -u "$JIRA_EMAIL:$JIRA_TOKEN" \
+  -d '{
+    "fields": {
+      "project": {"key": "'"$PROJECT_KEY"'"},
+      "summary": "User Registration",
+      "issuetype": {"name": "Story"},
+      "parent": {"key": "PROJ-1"},
+      "description": {
+        "type": "doc",
+        "version": 1,
+        "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Implement user registration flow"}]}]
+      },
+      "timetracking": {
+        "originalEstimate": "24h"
+      },
+      "labels": ["BE", "FE", "QA"]
+    }
+  }'
+```
+
+**Create a Task/Sub-task:**
+```bash
+curl -X POST "$JIRA_URL/rest/api/3/issue" \
+  -H "Content-Type: application/json" \
+  -u "$JIRA_EMAIL:$JIRA_TOKEN" \
+  -d '{
+    "fields": {
+      "project": {"key": "'"$PROJECT_KEY"'"},
+      "summary": "Registration form UI",
+      "issuetype": {"name": "Sub-task"},
+      "parent": {"key": "PROJ-2"},
+      "timetracking": {
+        "originalEstimate": "12h"
+      },
+      "labels": ["FE"]
+    }
+  }'
+```
+
+### Batch Creation Script
+
+For large estimates, generate a bash script that creates all issues:
+
+```bash
+#!/bin/bash
+# Auto-generated Jira import script
+
+JIRA_URL="https://company.atlassian.net"
+JIRA_EMAIL="$JIRA_EMAIL"
+JIRA_TOKEN="$JIRA_TOKEN"
+PROJECT_KEY="PROJ"
+
+create_issue() {
+  local json="$1"
+  response=$(curl -s -X POST "$JIRA_URL/rest/api/3/issue" \
+    -H "Content-Type: application/json" \
+    -u "$JIRA_EMAIL:$JIRA_TOKEN" \
+    -d "$json")
+  echo "$response" | grep -o '"key":"[^"]*"' | cut -d'"' -f4
+}
+
+# Create Epics first, capture keys
+echo "Creating Epics..."
+EPIC_USER_MGMT=$(create_issue '{"fields":{"project":{"key":"'"$PROJECT_KEY"'"},"summary":"User Management","issuetype":{"name":"Epic"}}}')
+echo "Created: $EPIC_USER_MGMT"
+
+# Create Stories under Epics
+echo "Creating Stories..."
+STORY_REGISTRATION=$(create_issue '{"fields":{"project":{"key":"'"$PROJECT_KEY"'"},"summary":"User Registration","issuetype":{"name":"Story"},"parent":{"key":"'"$EPIC_USER_MGMT"'"},"timetracking":{"originalEstimate":"24h"}}}')
+echo "Created: $STORY_REGISTRATION"
+
+# Create Sub-tasks under Stories
+echo "Creating Tasks..."
+create_issue '{"fields":{"project":{"key":"'"$PROJECT_KEY"'"},"summary":"Registration form UI","issuetype":{"name":"Sub-task"},"parent":{"key":"'"$STORY_REGISTRATION"'"},"timetracking":{"originalEstimate":"12h"},"labels":["FE"]}}'
+
+echo "Done!"
+```
+
+### CSV Export for Jira Import
+
+Alternatively, create a CSV file for Jira's CSV import feature:
+
+```csv
+Summary,Issue Type,Parent,Description,Original Estimate,Labels
+User Management,Epic,,"Epic for user management features",,
+User Registration,Story,User Management,"Implement user registration",24h,"BE,FE,QA"
+Registration form UI,Sub-task,User Registration,"Build the registration form",12h,FE
+Email verification API,Sub-task,User Registration,"API endpoint for email verification",8h,BE
+Registration tests,Sub-task,User Registration,"Write tests for registration",8h,QA
+```
+
+**CSV Import Steps:**
+1. Go to Jira > Project Settings > External System Import
+2. Select "CSV"
+3. Upload the CSV file
+4. Map columns to Jira fields
+5. Review and import
+
+### Estimate to Hours Conversion
+
+When pushing to Jira, convert days to hours:
+
+| Days | Hours (8h/day) |
+|------|----------------|
+| 0.25 | 2h |
+| 0.5 | 4h |
+| 1 | 8h |
+| 1.5 | 12h |
+| 2 | 16h |
+| 3 | 24h |
+| 5 | 40h |
+
+### Jira Custom Fields
+
+Common custom fields that may need configuration:
+
+| Field | API Field Name | Notes |
+|-------|---------------|-------|
+| Story Points | `customfield_10016` | ID varies by instance |
+| Epic Link | `customfield_10014` | For older Jira versions |
+| Sprint | `customfield_10020` | ID varies by instance |
+
+To find custom field IDs for a project:
+```bash
+curl -s "$JIRA_URL/rest/api/3/field" \
+  -u "$JIRA_EMAIL:$JIRA_TOKEN" | jq '.[] | {name, id}'
+```
+
+### Error Handling
+
+Common issues when pushing to Jira:
+
+| Error | Cause | Solution |
+|-------|-------|----------|
+| 401 Unauthorized | Invalid credentials | Verify email and API token |
+| 400 Bad Request | Invalid field values | Check issue type names, project key |
+| 403 Forbidden | Insufficient permissions | User needs project write access |
+| Field not found | Custom field ID wrong | Look up correct field ID |
+
+### Jira Cloud vs Server
+
+The API examples above use Jira Cloud (Atlassian Document Format for descriptions). For Jira Server/Data Center:
+
+```bash
+# Jira Server uses plain text descriptions
+curl -X POST "$JIRA_URL/rest/api/2/issue" \
+  -H "Content-Type: application/json" \
+  -u "$JIRA_EMAIL:$JIRA_TOKEN" \
+  -d '{
+    "fields": {
+      "project": {"key": "'"$PROJECT_KEY"'"},
+      "summary": "Task name",
+      "issuetype": {"name": "Task"},
+      "description": "Plain text description here"
+    }
+  }'
+```
